@@ -312,6 +312,7 @@
       <canvas id="mapCanvas" width="88" height="88"></canvas>
     </div>
     <div class="quick-tools">
+      <button class="tool-btn active" id="soundBtn">🔊 SOUND: ON</button>
       <button class="tool-btn active" id="skyBtn">🌅 GOLDEN DUSK</button>
       <button class="tool-btn active" id="lightBtn">💡 LIGHTS: ON</button>
       <button class="tool-btn" id="radioBtn">📻 POLICE SCANNER</button>
@@ -320,7 +321,7 @@
   </div>
 
   <div class="combo-pill" id="comboPill">🔥 NEAR MISS +150!</div>
-  <div class="toast" id="toastMsg">Smart AI Chase & 360° GCC Ready!</div>
+  <div class="toast" id="toastMsg">Smart AI Chase & Audio Ready!</div>
 
   <div class="controls-ui">
     <div class="steer-group">
@@ -336,9 +337,9 @@
 
   <div class="overlay" id="overlay">
     <div class="card">
-      <div class="badge">SMART AI CHASE • 360° OPEN WORLD</div>
+      <div class="badge">SMART AI + WEB AUDIO • 360° OPEN WORLD</div>
       <h1 id="titleTxt">Speed is Needed</h1>
-      <p id="descTxt">Near-miss cut maaro, intersections par drift karo, aur Smart Police Interceptors ko dodge karke apna high score banao!</p>
+      <p id="descTxt">Engine sound, drift screech, near-miss combo aur Smart Police Interceptors ke saath 360° GCC open map enjoy karo!</p>
 
       <div class="box">
         <label>CHOOSE VEHICLE (GARAGE)</label>
@@ -380,6 +381,52 @@
 
   <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
   <script>
+    // Web Audio API Sound Engine (No external audio files needed)
+    let audioCtx = null, engineOsc = null, engineGain = null, soundEnabled = true;
+
+    function initAudio() {
+      if (!audioCtx) {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (!AC) return;
+        audioCtx = new AC();
+        engineOsc = audioCtx.createOscillator();
+        engineGain = audioCtx.createGain();
+        engineOsc.type = "sawtooth";
+        engineOsc.frequency.value = 55;
+        engineGain.gain.value = 0.0001;
+        engineOsc.connect(engineGain);
+        engineGain.connect(audioCtx.destination);
+        engineOsc.start();
+      }
+      if (audioCtx.state === "suspended") audioCtx.resume();
+    }
+
+    function updateEngineSound(speedAbs, boosting) {
+      if (!audioCtx || !engineOsc || !engineGain) return;
+      if (!soundEnabled || !running) {
+        engineGain.gain.setTargetAtTime(0.0001, audioCtx.currentTime, 0.08);
+        return;
+      }
+      const targetFreq = 52 + speedAbs * 2.3 + (boosting ? 35 : 0);
+      const targetVol = Math.min(0.065, 0.012 + (speedAbs / 70) * 0.045);
+      engineOsc.frequency.setTargetAtTime(targetFreq, audioCtx.currentTime, 0.06);
+      engineGain.gain.setTargetAtTime(targetVol, audioCtx.currentTime, 0.08);
+    }
+
+    function playTone(freq, dur, type = "triangle", vol = 0.08) {
+      if (!soundEnabled || !audioCtx) return;
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
+      gain.gain.setValueAtTime(vol, audioCtx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.0001, audioCtx.currentTime + dur);
+      osc.connect(gain);
+      gain.connect(audioCtx.destination);
+      osc.start();
+      osc.stop(audioCtx.currentTime + dur);
+    }
+
     const scene = new THREE.Scene();
     scene.background = new THREE.Color(0x1e294b);
     scene.fog = new THREE.FogExp2(0x28355e, 0.0024);
@@ -618,7 +665,6 @@
     let player = buildVehicle("coupe", true);
     scene.add(player);
 
-    // Smart AI Traffic + Smart AI Police Chasers
     const aiTraffic = [];
     const policeUnits = [];
 
@@ -662,7 +708,6 @@
         });
       }
 
-      // 2 Smart Police Interceptors
       for (let p = 0; p < 2; p++) {
         const cop = buildVehicle("police", false);
         cop.position.set(p === 0 ? 120 : -120, 0, p === 0 ? -120 : 120);
@@ -708,374 +753,3 @@
     const nitroBar = document.getElementById("nitroBar");
     const zoneBanner = document.getElementById("zoneBanner");
     const heatBanner = document.getElementById("heatBanner");
-    const toastMsg = document.getElementById("toastMsg");
-    const overlay = document.getElementById("overlay");
-    const startBtn = document.getElementById("startBtn");
-
-    bestVal.textContent = bestScore;
-
-    function triggerBonus(label, pts) {
-      combo = Math.min(5, combo + 1);
-      comboTimer = 4.0;
-      score += pts * combo;
-      comboTag.textContent = `${combo}X`;
-      comboPill.textContent = `${label} +${pts * combo}!`;
-      comboPill.style.opacity = "1";
-      setTimeout(() => { comboPill.style.opacity = "0"; }, 1400);
-    }
-
-    function showToast(txt) {
-      toastMsg.textContent = txt;
-      toastMsg.style.opacity = "1";
-      setTimeout(() => { toastMsg.style.opacity = "0"; }, 2300);
-    }
-
-    const mirrorCtx = document.getElementById("mirrorCanvas").getContext("2d");
-    const mapCtx = document.getElementById("mapCanvas").getContext("2d");
-
-    function drawMirror() {
-      mirrorCtx.fillStyle = "#091024";
-      mirrorCtx.fillRect(0, 0, 122, 40);
-      mirrorCtx.fillStyle = "#1e293b";
-      mirrorCtx.beginPath();
-      mirrorCtx.moveTo(18, 40); mirrorCtx.lineTo(104, 40);
-      mirrorCtx.lineTo(76, 13); mirrorCtx.lineTo(46, 13);
-      mirrorCtx.closePath();
-      mirrorCtx.fill();
-
-      const fwdX = -Math.sin(carHeading);
-      const fwdZ = -Math.cos(carHeading);
-      policeUnits.forEach(p => {
-        const dx = p.mesh.position.x - carX;
-        const dz = p.mesh.position.z - carZ;
-        const dot = dx * fwdX + dz * fwdZ;
-        if (dot < -2 && dot > -55) {
-          const scale = 1 - Math.abs(dot) / 58;
-          mirrorCtx.fillStyle = Math.floor(performance.now() / 160) % 2 === 0 ? "#ef4444" : "#3b82f6";
-          mirrorCtx.fillRect(61 - 10 * scale, 16 + scale * 18, 20 * scale, 7 * scale);
-        }
-      });
-    }
-
-    function drawMiniMap() {
-      mapCtx.fillStyle = "#060d1f";
-      mapCtx.fillRect(0, 0, 88, 88);
-      mapCtx.save();
-      mapCtx.translate(44, 44);
-      mapCtx.rotate(carHeading);
-
-      const scale = 0.21;
-      mapCtx.strokeStyle = "#334155";
-      mapCtx.lineWidth = 4;
-      roadCoords.forEach(c => {
-        const rx = (c - carX) * scale;
-        mapCtx.beginPath(); mapCtx.moveTo(rx, -110); mapCtx.lineTo(rx, 110); mapCtx.stroke();
-        const rz = (c - carZ) * scale;
-        mapCtx.beginPath(); mapCtx.moveTo(-110, rz); mapCtx.lineTo(110, rz); mapCtx.stroke();
-      });
-
-      aiTraffic.forEach(t => {
-        const tx = (t.mesh.position.x - carX) * scale;
-        const tz = (t.mesh.position.z - carZ) * scale;
-        if (Math.hypot(tx, tz) < 40) {
-          mapCtx.fillStyle = "#fbbf24";
-          mapCtx.beginPath(); mapCtx.arc(tx, tz, 2.3, 0, Math.PI * 2); mapCtx.fill();
-        }
-      });
-
-      policeUnits.forEach(p => {
-        const px = (p.mesh.position.x - carX) * scale;
-        const pz = (p.mesh.position.z - carZ) * scale;
-        if (Math.hypot(px, pz) < 40) {
-          mapCtx.fillStyle = "#ef4444";
-          mapCtx.beginPath(); mapCtx.arc(px, pz, 3.2, 0, Math.PI * 2); mapCtx.fill();
-        }
-      });
-
-      mapCtx.restore();
-      mapCtx.fillStyle = "#38bdf8";
-      mapCtx.beginPath();
-      mapCtx.moveTo(44, 38); mapCtx.lineTo(39, 49); mapCtx.lineTo(44, 46); mapCtx.lineTo(49, 49);
-      mapCtx.closePath();
-      mapCtx.fill();
-    }
-
-    function startOrApply() {
-      const vType = document.getElementById("vehicleSelect").value;
-      const zIdx = Number(document.getElementById("corridorSelect").value);
-      applyTimeOfDay(document.getElementById("timeSelect").value);
-      camMode = document.getElementById("camSelect").value;
-
-      scene.remove(player);
-      player = buildVehicle(vType, true);
-      carX = gccZones[zIdx].x;
-      carZ = gccZones[zIdx].z;
-      carHeading = 0;
-      speed = 0;
-      player.position.set(carX, 0, carZ);
-      scene.add(player);
-      headlightBeams.forEach(b => b.visible = lightsOn);
-
-      running = true;
-      overlay.style.display = "none";
-      showToast(`Live in ${gccZones[zIdx].name}`);
-    }
-
-    function bindHold(id, setter) {
-      const el = document.getElementById(id);
-      el.addEventListener("pointerdown", () => setter(true));
-      el.addEventListener("pointerup", () => setter(false));
-      el.addEventListener("pointerleave", () => setter(false));
-      el.addEventListener("pointercancel", () => setter(false));
-    }
-    bindHold("leftBtn", v => steerLeft = v);
-    bindHold("rightBtn", v => steerRight = v);
-    bindHold("gasBtn", v => gasPressed = v);
-    bindHold("brakeBtn", v => brakePressed = v);
-    bindHold("nitroBtn", v => { if (running && nitro > 8) nitroActive = v; else nitroActive = false; });
-
-    document.getElementById("skyBtn").addEventListener("click", () => {
-      const order = ["dusk", "day", "night"];
-      const next = order[(order.indexOf(timeMode) + 1) % order.length];
-      document.getElementById("timeSelect").value = next;
-      applyTimeOfDay(next);
-    });
-
-    document.getElementById("lightBtn").addEventListener("click", e => {
-      lightsOn = !lightsOn;
-      headlightBeams.forEach(b => b.visible = lightsOn);
-      e.target.textContent = lightsOn ? "💡 LIGHTS: ON" : "💡 LIGHTS: OFF";
-      e.target.classList.toggle("active", lightsOn);
-    });
-
-    document.getElementById("radioBtn").addEventListener("click", () => {
-      const msgs = [
-        "📻 Police Dispatch: 'High-speed supercar spotted near E11 intersection!'",
-        "📻 Racer Tip: 'Cut close to traffic for Near-Miss 5X multiplier!'",
-        "📻 GCC Network: 'Use NOS on straightaways to lose Police interceptors!'"
-      ];
-      showToast(msgs[Math.floor(Math.random() * msgs.length)]);
-    });
-
-    document.getElementById("settingsBtn").addEventListener("click", () => {
-      running = false;
-      document.getElementById("titleTxt").textContent = "GARAGE & MAP";
-      startBtn.textContent = "RESUME DRIVE";
-      overlay.style.display = "flex";
-    });
-
-    startBtn.addEventListener("click", startOrApply);
-
-    window.addEventListener("keydown", e => {
-      if (e.code === "ArrowLeft" || e.code === "KeyA") steerLeft = true;
-      if (e.code === "ArrowRight" || e.code === "KeyD") steerRight = true;
-      if (e.code === "ArrowUp" || e.code === "KeyW") gasPressed = true;
-      if (e.code === "ArrowDown" || e.code === "KeyS") brakePressed = true;
-      if ((e.code === "Space" || e.code === "ShiftLeft") && running && nitro > 8) nitroActive = true;
-    });
-    window.addEventListener("keyup", e => {
-      if (e.code === "ArrowLeft" || e.code === "KeyA") steerLeft = false;
-      if (e.code === "ArrowRight" || e.code === "KeyD") steerRight = false;
-      if (e.code === "ArrowUp" || e.code === "KeyW") gasPressed = false;
-      if (e.code === "ArrowDown" || e.code === "KeyS") brakePressed = false;
-      if (e.code === "Space" || e.code === "ShiftLeft") nitroActive = false;
-    });
-
-    window.addEventListener("resize", () => {
-      camera.aspect = window.innerWidth / window.innerHeight;
-      camera.updateProjectionMatrix();
-      renderer.setSize(window.innerWidth, window.innerHeight);
-    });
-
-    let last = performance.now(), zoneTimer = 0, driftAccum = 0;
-
-    function animate(now) {
-      requestAnimationFrame(animate);
-      const dt = Math.min(0.05, (now - last) / 1000);
-      last = now;
-
-      // Smart AI Traffic (changes lanes smoothly & checks distance)
-      aiTraffic.forEach(t => {
-        if (t.nearMissCooldown > 0) t.nearMissCooldown -= dt;
-        if (t.alongZ) {
-          t.mesh.position.z += t.dir * t.speed * dt;
-          if (t.mesh.position.z > WORLD_HALF) t.mesh.position.z = -WORLD_HALF;
-          if (t.mesh.position.z < -WORLD_HALF) t.mesh.position.z = WORLD_HALF;
-          t.mesh.position.x = THREE.MathUtils.lerp(t.mesh.position.x, t.baseRoad + t.laneOffset, 2 * dt);
-        } else {
-          t.mesh.position.x += t.dir * t.speed * dt;
-          if (t.mesh.position.x > WORLD_HALF) t.mesh.position.x = -WORLD_HALF;
-          if (t.mesh.position.x < -WORLD_HALF) t.mesh.position.x = WORLD_HALF;
-          t.mesh.position.z = THREE.MathUtils.lerp(t.mesh.position.z, t.baseRoad + t.laneOffset, 2 * dt);
-        }
-
-        // Near-Miss Detection
-        if (running && Math.abs(speed) > 22 && t.nearMissCooldown <= 0) {
-          const dist = Math.hypot(carX - t.mesh.position.x, carZ - t.mesh.position.z);
-          if (dist > 2.7 && dist < 5.2) {
-            t.nearMissCooldown = 3.0;
-            t.laneOffset = -t.laneOffset; // Smart AI shifts lane after close pass!
-            triggerBonus("⚡ NEAR MISS", 150);
-          }
-        }
-      });
-
-      // Smart Police AI Pursuit Logic
-      policeUnits.forEach((p, idx) => {
-        const dx = carX - p.mesh.position.x;
-        const dz = carZ - p.mesh.position.z;
-        const dist = Math.hypot(dx, dz);
-
-        if (running && wantedStars > 0 && dist < 240) {
-          const targetAngle = Math.atan2(-dx, -dz);
-          p.heading = targetAngle;
-          const copTopSpeed = 34 + wantedStars * 4.5;
-          p.speed = THREE.MathUtils.lerp(p.speed, copTopSpeed, 2.2 * dt);
-          p.mesh.position.x += -Math.sin(p.heading) * p.speed * dt;
-          p.mesh.position.z += -Math.cos(p.heading) * p.speed * dt;
-          p.mesh.rotation.y = p.heading;
-        } else {
-          // Patrol calmly when player isn't wanted
-          p.mesh.position.z += (idx === 0 ? -16 : 16) * dt;
-          if (p.mesh.position.z > WORLD_HALF) p.mesh.position.z = -WORLD_HALF;
-          if (p.mesh.position.z < -WORLD_HALF) p.mesh.position.z = WORLD_HALF;
-        }
-      });
-
-      for (let i = driftMarks.length - 1; i >= 0; i--) {
-        driftMarks[i].life -= dt;
-        if (driftMarks[i].life <= 0) {
-          scene.remove(driftMarks[i].mesh);
-          driftMarks.splice(i, 1);
-        }
-      }
-
-      if (running) {
-        if (comboTimer > 0) {
-          comboTimer -= dt;
-          if (comboTimer <= 0) { combo = 1; comboTag.textContent = "1X"; }
-        }
-
-        const maxSpeed = (nitroActive && nitro > 0) ? 70 : 48;
-        if (gasPressed || nitroActive) {
-          speed = Math.min(maxSpeed, speed + (nitroActive ? 40 : 23) * dt);
-        } else if (brakePressed) {
-          speed = Math.max(-14, speed - 38 * dt);
-        } else {
-          speed = THREE.MathUtils.lerp(speed, 0, 1.4 * dt);
-        }
-
-        if (nitroActive && nitro > 0) {
-          nitro = Math.max(0, nitro - 32 * dt);
-          if (nitro <= 0) nitroActive = false;
-          camera.fov = THREE.MathUtils.lerp(camera.fov, 68, 6 * dt);
-        } else {
-          nitro = Math.min(100, nitro + 11 * dt);
-          camera.fov = THREE.MathUtils.lerp(camera.fov, 58, 6 * dt);
-        }
-        camera.updateProjectionMatrix();
-
-        const turnDir = (steerLeft ? 1 : 0) - (steerRight ? 1 : 0);
-        if (turnDir !== 0 && Math.abs(speed) > 0.8) {
-          const turnRate = (brakePressed ? 2.5 : 2.0) * (speed >= 0 ? 1 : -1);
-          carHeading += turnDir * turnRate * dt;
-        }
-
-        const fwdX = -Math.sin(carHeading);
-        const fwdZ = -Math.cos(carHeading);
-        carX = Math.max(-WORLD_HALF, Math.min(WORLD_HALF, carX + fwdX * speed * dt));
-        carZ = Math.max(-WORLD_HALF, Math.min(WORLD_HALF, carZ + fwdZ * speed * dt));
-
-        player.position.set(carX, 0, carZ);
-        player.rotation.y = carHeading + (brakePressed && turnDir !== 0 ? turnDir * 0.25 : 0);
-        player.rotation.z = -turnDir * Math.min(0.12, Math.abs(speed) * 0.003);
-
-        sunLight.position.set(carX + 60, 100, carZ + 50);
-        sunLight.target.position.set(carX, 0, carZ);
-        sunLight.target.updateMatrixWorld();
-
-        // Drift detection & bonus
-        if ((brakePressed && Math.abs(speed) > 12 && turnDir !== 0) || (nitroActive && turnDir !== 0)) {
-          spawnSkid(carX, carZ, carHeading);
-          driftAccum += dt;
-          if (driftAccum > 1.1) {
-            driftAccum = 0;
-            triggerBonus("🔥 PRO DRIFT", 120);
-          }
-        } else {
-          driftAccum = 0;
-        }
-
-        // Update Police Wanted Heat Level based on Speed
-        const kmh = Math.abs(Math.round(speed * 3.6));
-        if (kmh > 165) wantedStars = 3;
-        else if (kmh > 130) wantedStars = 2;
-        else if (kmh > 95) wantedStars = 1;
-        else wantedStars = 0;
-
-        if (wantedStars > 0) {
-          heatBanner.textContent = `🚨 POLICE CHASE ${"⭐".repeat(wantedStars)}`;
-          heatBanner.style.color = "#f87171";
-        } else {
-          heatBanner.textContent = "HEAT: CLEAR • AI TRAFFIC ACTIVE";
-          heatBanner.style.color = "#fbbf24";
-        }
-
-        aiTraffic.forEach(t => {
-          const dx = carX - t.mesh.position.x;
-          const dz = carZ - t.mesh.position.z;
-          const dist = Math.hypot(dx, dz);
-          if (dist < 2.55 && dist > 0.01) {
-            carX += (dx / dist) * 0.65;
-            carZ += (dz / dist) * 0.65;
-            speed *= 0.6;
-            combo = 1;
-            comboTag.textContent = "1X";
-          }
-        });
-
-        score += Math.abs(speed) * 0.35 * combo * dt;
-        const floored = Math.floor(score);
-        scoreVal.textContent = floored;
-        if (floored > bestScore) {
-          bestScore = floored;
-          bestVal.textContent = bestScore;
-          localStorage.setItem("sin_smart_best", String(bestScore));
-        }
-        speedVal.textContent = kmh;
-        nitroBar.style.transform = `scaleX(${nitro / 100})`;
-
-        zoneTimer += dt;
-        if (zoneTimer > 1.5) {
-          zoneTimer = 0;
-          let nearest = gccZones[0], minD = Infinity;
-          gccZones.forEach(z => {
-            const d = Math.hypot(carX - z.x, carZ - z.z);
-            if (d < minD) { minD = d; nearest = z; }
-          });
-          zoneBanner.textContent = nearest.name;
-        }
-      }
-
-      const fwdX = -Math.sin(carHeading);
-      const fwdZ = -Math.cos(carHeading);
-      if (camMode === "hood") {
-        camera.position.set(carX + fwdX * 0.8, 1.75, carZ + fwdZ * 0.8);
-        camera.lookAt(carX + fwdX * 25, 1.4, carZ + fwdZ * 25);
-      } else {
-        const camDist = 9.2;
-        camera.position.x = THREE.MathUtils.lerp(camera.position.x, carX - fwdX * camDist, 10 * dt);
-        camera.position.y = 4.4;
-        camera.position.z = THREE.MathUtils.lerp(camera.position.z, carZ - fwdZ * camDist, 10 * dt);
-        camera.lookAt(carX + fwdX * 10, 1.4, carZ + fwdZ * 10);
-      }
-
-      drawMirror();
-      drawMiniMap();
-      renderer.render(scene, camera);
-    }
-
-    requestAnimationFrame(animate);
-  </script>
-</body>
-</html>
